@@ -1,0 +1,5 @@
+FrameMeter
+libframemeter.so
+FrameMeter.rsrc
+FrameMeter.version.rdef
+build/

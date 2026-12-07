@@ -1,0 +1,15 @@
+resource app_signature "application/x-vnd.ablyss-FrameMeter";
+
+resource app_flags B_SINGLE_LAUNCH;
+
+resource app_version {
+	major  = @V_MAJOR@,
+	middle = @V_MIDDLE@,
+	minor  = @V_MINOR@,
+
+	variety = B_APPV_FINAL,
+	internal = 0,
+
+	short_info = "FrameMeter",
+	long_info = "FrameMeter @VERSION@ - frame rate and load of the running game."
+};

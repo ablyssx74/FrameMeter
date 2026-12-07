@@ -1,0 +1,12 @@
+{
+  "file_format_version": "1.2.0",
+  "layer": {
+    "name": "VK_LAYER_ABLYSS_framemeter",
+    "type": "GLOBAL",
+    "library_path": "./libframemeter.so",
+    "api_version": "1.4.0",
+    "implementation_version": "1",
+    "description": "notes the time of every frame for FrameMeter",
+    "disable_environment": { "FRAMEMETER_OFF": "1" }
+  }
+}
