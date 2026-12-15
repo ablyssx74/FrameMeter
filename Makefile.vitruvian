@@ -1,0 +1,21 @@
+# FrameMeter on Vitruvian (make -f Makefile.vitruvian, then ./package-vitruvian.sh). The window is a native program; the layer
+# is a plain Linux library for the Vulkan loader. Needs the Vulkan headers (libvulkan-dev).
+VERSION := $(shell sed -n 's/.*\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' VERSION | head -1)
+OUT := out-vitruvian
+CXXFLAGS = -std=c++17 -O2 -Wall -DFM_VITRUVIAN $$(pkg-config --cflags vos)
+
+all: $(OUT)/libframemeter.so $(OUT)/FrameMeter
+
+$(OUT)/libframemeter.so: layer.cpp shared.h shared_linux.h
+	mkdir -p $(OUT)
+	$(CXX) -std=c++17 -O2 -Wall -DFM_VITRUVIAN -shared -fPIC layer.cpp -o $@ -pthread
+
+$(OUT)/FrameMeter: framemeter.cpp shared.h shared_linux.h vitruvian_sampler.h FrameMeter.rdef VERSION
+	mkdir -p $(OUT)
+	$(CXX) $(CXXFLAGS) framemeter.cpp -o $@ $$(pkg-config --libs vos) -lbe -ldl
+	sed -e 's/@V_MAJOR@/$(word 1,$(subst ., ,$(VERSION)))/' -e 's/@V_MIDDLE@/$(word 2,$(subst ., ,$(VERSION)))/' \
+		-e 's/@V_MINOR@/$(word 3,$(subst ., ,$(VERSION)))/' -e 's/@VERSION@/$(VERSION)/' FrameMeter.rdef > $(OUT)/FrameMeter.rdef
+	rc -o $(OUT)/FrameMeter.rsrc $(OUT)/FrameMeter.rdef
+	xres -o $@ $(OUT)/FrameMeter.rsrc
+
+.PHONY: all

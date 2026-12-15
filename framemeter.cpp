@@ -9,6 +9,7 @@
 #include <View.h>
 #include <Window.h>
 
+#ifndef FM_VITRUVIAN
 #include <NvRmApi.h>
 #include <NvRmDevice.h>
 
@@ -19,6 +20,7 @@ extern "C" {
 #include <ctrl/ctrl2080/ctrl2080perf.h>
 #include <ctrl/ctrl2080/ctrl2080gpumon.h>
 }
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,6 +28,7 @@ extern "C" {
 #include <unistd.h>
 #include <algorithm>
 #include <exception>
+#include <string>
 #include <map>
 #include <vector>
 
@@ -49,6 +52,9 @@ struct Stats {
 };
 
 
+#ifdef FM_VITRUVIAN
+#include "vitruvian_sampler.h"
+#else
 // The graphics card, asked through Nebula's driver. Read only.
 class Gpu {
 public:
@@ -328,6 +334,7 @@ private:
 	int fTicks;
 	float fGpuLoad, fVramUsed, fVramTotal, fMemory;
 };
+#endif
 
 
 static void
@@ -338,8 +345,13 @@ Format(const Stats& s, BString* lines, int& count)
 	if (!s.game) {
 		lines[count++] = "No game showing frames";
 		// from the system folder the layer sees no DirectX frames (see README)
+#ifdef FM_VITRUVIAN
+		if (access("/usr/share/vulkan/implicit_layer.d/framemeter.json", F_OK) != 0)
+			lines[count++] = "The Vulkan layer is not installed";
+#else
 		if (access("/boot/system/add-ons/vulkan/implicit_layer.d/libframemeter.so", F_OK) == 0)
 			lines[count++] = "Reinstall for home, not system";
+#endif
 	} else {
 		line.SetToFormat("FPS %.0f   (%.1f ms)", s.fps, s.frameMs);
 		lines[count++] = line;

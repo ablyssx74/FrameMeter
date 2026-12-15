@@ -2,6 +2,9 @@
 #ifndef FRAMEMETER_SHARED_H
 #define FRAMEMETER_SHARED_H
 
+#ifdef FM_VITRUVIAN
+#include "shared_linux.h"
+#else
 #include <OS.h>
 
 #define FM_AREA_NAME "framemeter frames"
@@ -18,5 +21,7 @@ struct FrameShared {
 	uint64 count;				// presents so far; written after the time of the present
 	bigtime_t times[FM_RING];	// system_time() of present n at n % FM_RING
 };
+
+#endif	// FM_VITRUVIAN
 
 #endif

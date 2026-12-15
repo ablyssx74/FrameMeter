@@ -36,6 +36,14 @@ it follows the one with the largest picture.
 
 `FrameMeter --print` writes the same figures to the Terminal once a second.
 
+## On Vitruvian
+
+The `vitruvian` branch builds for [Vitruvian](https://github.com/VitruvianOS/Vitruvian) on Debian (`make -f Makefile.vitruvian`,
+then `./package-vitruvian.sh`). The window is the same; underneath it is Linux: the Vulkan layer is a plain Linux library, found by
+the Vulkan loader from `/usr/share/vulkan/implicit_layer.d`, and each game it is loaded in keeps its frame times in
+`/dev/shm/framemeter-<pid>`. Processor and memory come from `/proc`, and the graphics card from NVIDIA's management library
+(`libnvidia-ml.so.1`, with the NVIDIA driver); without it the GPU and VRAM lines show `-`. Start games after installing.
+
 ## How it works
 
 The package installs a Vulkan layer (`add-ons/vulkan/implicit_layer.d`) that is loaded into every Vulkan program. All

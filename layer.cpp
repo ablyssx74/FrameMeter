@@ -2,7 +2,21 @@
 // It looks at nothing else the program does.
 #include <vulkan/vulkan.h>
 #include <vulkan/vk_layer.h>
+#ifdef FM_VITRUVIAN
+// Loaded into Linux programs: no Haiku headers, no areas (see shared_linux.h).
+#include <fcntl.h>
+#include <strings.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <stdio.h>
+typedef int64_t bigtime_t;
+typedef uint32_t uint32;
+typedef uint64_t uint64;
+#define system_time fm_now
+#else
 #include <image.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include <map>
@@ -28,8 +42,13 @@ static std::map<void*, Device> sDevices;
 static char sName[64];
 static uint32 sWidth, sHeight, sMode;
 static FrameShared* sShared;
+#ifdef FM_VITRUVIAN
+static int sAreaTeam = -1;
+static char sShmName[64];
+#else
 static area_id sArea = -1;
 static team_id sAreaTeam = -1;
+#endif
 
 
 // Dispatchable handles of one instance or device start with the same pointer.
@@ -52,7 +71,16 @@ FindDevice(const void* handle)
 static const char*
 ProgramName()
 {
-	static char name[B_FILE_NAME_LENGTH];
+	static char name[64];
+#ifdef FM_VITRUVIAN
+	// (Wine names its process after the Windows program, which /proc/self/exe would not)
+	FILE* comm = fopen("/proc/self/comm", "r");
+	if (comm != NULL) {
+		if (fgets(name, sizeof(name), comm) != NULL)
+			name[strcspn(name, "\n")] = 0;
+		fclose(comm);
+	}
+#else
 	int32 cookie = 0;
 	image_info image;
 	while (get_next_image_info(B_CURRENT_TEAM, &cookie, &image) == B_OK) {
@@ -62,6 +90,7 @@ ProgramName()
 		strlcpy(name, leaf != NULL ? leaf + 1 : image.name, sizeof(name));
 		break;
 	}
+#endif
 	return name;
 }
 
@@ -71,7 +100,7 @@ ProgramName()
 static bool
 IsDesktop()
 {
-	static const char* const kDesktop[] = { "hdesktop", "Deskbar", "Tracker", "app_server" };
+	static const char* const kDesktop[] = { "hdesktop", "Deskbar", "Tracker", "app_server", "janus", "Xvitr", "FrameMeter" };
 	const char* program = ProgramName();
 	for (size_t i = 0; i < sizeof(kDesktop) / sizeof(kDesktop[0]); i++) {
 		if (strcasecmp(program, kDesktop[i]) == 0)
@@ -100,6 +129,33 @@ Publish()
 	static bool desktop = IsDesktop();
 	if (desktop)
 		return;
+#ifdef FM_VITRUVIAN
+	const int pid = getpid();
+	if (sShared != NULL && sAreaTeam == pid)
+		return;
+	snprintf(sShmName, sizeof(sShmName), "/" FM_SHM_PREFIX "%d", pid);
+	int file = shm_open(sShmName, O_RDWR | O_CREAT | O_TRUNC, 0644);
+	if (file < 0) {
+		sShared = NULL;
+		return;
+	}
+	if (ftruncate(file, sizeof(FrameShared)) != 0) {
+		close(file);
+		sShared = NULL;
+		return;
+	}
+	void* address = mmap(NULL, sizeof(FrameShared), PROT_READ | PROT_WRITE, MAP_SHARED, file, 0);
+	close(file);
+	if (address == MAP_FAILED) {
+		sShared = NULL;
+		return;
+	}
+	sAreaTeam = pid;
+	sShared = (FrameShared*)address;
+	memset(sShared, 0, sizeof(FrameShared));
+	sShared->pid = pid;
+	atexit([]() { shm_unlink(sShmName); });
+#else
 	thread_info thread;
 	if (get_thread_info(find_thread(NULL), &thread) != B_OK)
 		return;
@@ -117,6 +173,7 @@ Publish()
 	sAreaTeam = thread.team;
 	sShared = (FrameShared*)address;
 	memset(sShared, 0, sizeof(FrameShared));
+#endif
 	// OpenGL on Haiku gives no usable application name
 	strlcpy(sShared->name, IsText(sName) ? sName : ProgramName(), sizeof(sShared->name));
 	sShared->version = FM_VERSION;
@@ -130,6 +187,7 @@ static uint32
 Effective(uint32 mode)
 {
 	const char* wine = getenv("WINE_HAIKU_VK_VSYNC");
+	// (Vitruvian: Wine's Linux driver has no such switch, so the program's own mode counts)
 	if (wine != NULL && strcmp(wine, "0") == 0)
 		return VK_PRESENT_MODE_IMMEDIATE_KHR;
 	if (wine != NULL && strcmp(wine, "1") == 0)
