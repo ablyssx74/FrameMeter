@@ -3,7 +3,7 @@
 # The folder it assembles the package in is left in /tmp.
 set -e
 cd "$(dirname "$0")"
-ver=$(sed -n 's/.*\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' VERSION | head -1)-2
+ver=$(sed -n 's/.*\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' VERSION | head -1)-3
 vos=$(dpkg-query -W -f='${Version}' vos)
 root=$(mktemp -d)
 chmod 755 "$root"
@@ -26,7 +26,7 @@ Package: framemeter
 Version: $ver
 Architecture: amd64
 Maintainer: ablyssx74 <noreply@users.noreply.github.com>
-Depends: vos (= $vos), libvulkan1
+Depends: vos (>= 0.7.0+git250), vos (<< 0.8~), libvulkan1
 Section: utils
 Priority: optional
 Description: FrameMeter, the frame rate and load of the running game, for Vitruvian
