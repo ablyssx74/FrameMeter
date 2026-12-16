@@ -31,6 +31,11 @@ or copy the file into `~/config/packages`. Then open **FrameMeter** from the Des
 Applications (or type `FrameMeter`). **Start games after installing:** programs that were already running are not
 counted until they are restarted.
 
+**Choosing the program (Vitruvian):** the window picks the program with the largest picture by itself. To measure another one,
+click the first line of the window (or right-click anywhere in it): a menu lists the programs showing frames, with their
+picture size and frame rate; choose one, or "Automatic". The choice is remembered, by the program's name (for a Wine game its
+.exe), so it works again the next time the game is started.
+
 The window stays above other windows. Drag it anywhere; it remembers the place. With several programs showing frames,
 it follows the one with the largest picture.
 

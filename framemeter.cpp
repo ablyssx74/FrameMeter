@@ -2,7 +2,9 @@
 // "framemeter --print" writes the same numbers to the Terminal instead.
 #include <Application.h>
 #include <FindDirectory.h>
+#include <MenuItem.h>
 #include <MessageRunner.h>
+#include <PopUpMenu.h>
 #include <Path.h>
 #include <Screen.h>
 #include <String.h>
@@ -36,6 +38,7 @@ extern "C" {
 
 
 static const uint32 kMsgTick = 'tick';
+static const uint32 kMsgPick = 'pick';
 static const bigtime_t kTick = 500000;
 
 
@@ -49,6 +52,16 @@ struct Stats {
 	float cores, busiest;	// processor cores in use; busiest thread, percent of one core
 	float memory;			// GB
 	char limit[32];
+	char wanted[64];		// the program the user picked; empty: the window picks (Vitruvian)
+};
+
+
+// A program that is showing frames, for the picker (Vitruvian).
+struct Program {
+	char name[64];
+	int pid;
+	uint32 width, height;
+	float fps;
 };
 
 
@@ -342,8 +355,18 @@ Format(const Stats& s, BString* lines, int& count)
 {
 	count = 0;
 	BString line;
+#ifdef FM_VITRUVIAN
+	// the program line: click it, or right-click anywhere, to choose the program
+	if (s.wanted[0] != 0)
+		line.SetToFormat("[chosen] %s", s.wanted);
+	else if (s.game)
+		line.SetToFormat("[auto] %s", s.name);
+	else
+		line = "[auto]";
+	lines[count++] = line;
+#endif
 	if (!s.game) {
-		lines[count++] = "No game showing frames";
+		lines[count++] = s.wanted[0] != 0 ? "Waiting for its frames" : "No game showing frames";
 		// from the system folder the layer sees no DirectX frames (see README)
 #ifdef FM_VITRUVIAN
 		if (access("/usr/share/vulkan/implicit_layer.d/framemeter.json", F_OK) != 0)
@@ -416,7 +439,7 @@ public:
 		int count;
 		Format(fStats, lines, count);
 		for (int i = 0; i < count; i++) {
-			if (i == 0 && fStats.game)
+			if (fStats.game && strncmp(lines[i].String(), "FPS", 3) == 0)
 				SetHighColor(120, 230, 120);
 			else
 				SetHighColor(220, 220, 220);
@@ -430,12 +453,30 @@ public:
 		font_height fh;
 		GetFontHeight(&fh);
 		*width = ceilf(StringWidth("CPU 16.0 cores, top thread 100%")) + 16;
+#ifdef FM_VITRUVIAN
+		// (a long program name is cut off at the edge)
+#endif
+		#ifdef FM_VITRUVIAN
+		*height = (ceilf(fh.ascent + fh.descent + fh.leading) + 1) * 8 + 12;
+#else
 		*height = (ceilf(fh.ascent + fh.descent + fh.leading) + 1) * 7 + 12;
+#endif
 	}
 
 	// Drag the window by its content as well as its tab.
 	virtual void MouseDown(BPoint where)
 	{
+#ifdef FM_VITRUVIAN
+		uint32 buttons = 0;
+		Window()->CurrentMessage()->FindInt32("buttons", (int32*)&buttons);
+		font_height height;
+		GetFontHeight(&height);
+		float step = ceilf(height.ascent + height.descent + height.leading) + 1;
+		if ((buttons & B_SECONDARY_MOUSE_BUTTON) != 0 || where.y < 6 + step) {
+			Window()->PostMessage(kMsgPick);
+			return;
+		}
+#endif
 		fGrab = where;
 		fDragging = true;
 		SetMouseEventMask(B_POINTER_EVENTS, B_LOCK_WINDOW_FOCUS);
@@ -469,6 +510,18 @@ SettingsPath()
 }
 
 
+#ifdef FM_VITRUVIAN
+static BPath
+ProgramPath()
+{
+	BPath path;
+	find_directory(B_USER_SETTINGS_DIRECTORY, &path);
+	path.Append("FrameMeter_program");
+	return path;
+}
+#endif
+
+
 class MeterWindow : public BWindow {
 public:
 	MeterWindow()
@@ -491,11 +544,94 @@ public:
 				MoveTo(x, y);
 			fclose(file);
 		}
+#ifdef FM_VITRUVIAN
+		// the program chosen the last time
+		FILE* chosen = fopen(ProgramPath().Path(), "r");
+		if (chosen != NULL) {
+			char name[64];
+			if (fgets(name, sizeof(name), chosen) != NULL) {
+				name[strcspn(name, "\n")] = 0;
+				fSampler.SetWanted(name);
+			}
+			fclose(chosen);
+		}
+#endif
 		fRunner = new BMessageRunner(BMessenger(this), new BMessage(kMsgTick), kTick);
 	}
 
+#ifdef FM_VITRUVIAN
+	// A menu of the programs that show frames now, and "Automatic".
+	void _ShowPicker()
+	{
+		std::vector<Program> programs;
+		fSampler.List(programs);
+		BPopUpMenu* menu = new BPopUpMenu("programs", false, false);
+		BMessage* automatic = new BMessage(kMsgPick);
+		automatic->AddString("name", "");
+		BMenuItem* item = new BMenuItem("Automatic (the largest picture)", automatic);
+		item->SetMarked(fSampler.Wanted().empty());
+		menu->AddItem(item);
+		menu->AddSeparatorItem();
+		bool chosenListed = fSampler.Wanted().empty();
+		for (size_t i = 0; i < programs.size(); i++) {
+			BString label;
+			label.SetToFormat("%s   %ux%u   %.0f fps   (%d)", programs[i].name, (unsigned)programs[i].width,
+				(unsigned)programs[i].height, programs[i].fps, programs[i].pid);
+			BMessage* pick = new BMessage(kMsgPick);
+			pick->AddString("name", programs[i].name);
+			item = new BMenuItem(label.String(), pick);
+			if (!fSampler.Wanted().empty() && fSampler.Wanted() == programs[i].name) {
+				item->SetMarked(true);
+				chosenListed = true;
+			}
+			menu->AddItem(item);
+		}
+		if (!chosenListed) {
+			// chosen, but not showing frames at the moment: still marked, so it can be un-chosen
+			BString label;
+			label.SetToFormat("%s   (not showing frames)", fSampler.Wanted().c_str());
+			BMessage* pick = new BMessage(kMsgPick);
+			pick->AddString("name", fSampler.Wanted().c_str());
+			item = new BMenuItem(label.String(), pick);
+			item->SetMarked(true);
+			menu->AddItem(item);
+		}
+		if (programs.empty()) {
+			item = new BMenuItem("No program is showing frames", NULL);
+			item->SetEnabled(false);
+			menu->AddItem(item);
+		}
+		menu->SetTargetForItems(this);
+		BPoint where;
+		uint32 buttons;
+		fView->GetMouse(&where, &buttons);
+		fView->ConvertToScreen(&where);
+		menu->Go(where, true, true, true);
+	}
+
+	void _Choose(const char* name)
+	{
+		fSampler.SetWanted(name);
+		FILE* file = fopen(ProgramPath().Path(), "w");
+		if (file != NULL) {
+			fprintf(file, "%s\n", name);
+			fclose(file);
+		}
+	}
+#endif
+
 	virtual void MessageReceived(BMessage* message)
 	{
+#ifdef FM_VITRUVIAN
+		if (message->what == kMsgPick) {
+			const char* name;
+			if (message->FindString("name", &name) == B_OK)
+				_Choose(name);
+			else
+				_ShowPicker();
+			return;
+		}
+#endif
 		if (message->what != kMsgTick) {
 			BWindow::MessageReceived(message);
 			return;
@@ -547,6 +683,22 @@ main(int argc, char** argv)
 	if (argc > 1 && strcmp(argv[1], "--print") == 0) {
 		int times = argc > 2 ? atoi(argv[2]) : 0;	// 0: until stopped
 		Sampler sampler;
+#ifdef FM_VITRUVIAN
+		// the same choice as the window's: FRAMEMETER_PROGRAM, else the one saved by the window
+		const char* program = getenv("FRAMEMETER_PROGRAM");
+		char saved[64];
+		if (program == NULL) {
+			FILE* chosen = fopen(ProgramPath().Path(), "r");
+			if (chosen != NULL && fgets(saved, sizeof(saved), chosen) != NULL) {
+				saved[strcspn(saved, "\n")] = 0;
+				program = saved;
+			}
+			if (chosen != NULL)
+				fclose(chosen);
+		}
+		if (program != NULL)
+			sampler.SetWanted(program);
+#endif
 		for (int i = 0; times == 0 || i < times * 2; i++) {
 			Stats stats;
 			sampler.Sample(stats);

@@ -91,9 +91,11 @@ public:
 		if (fShared == NULL || now - fSearched > 3000000 || !_Alive())
 			_Find(now);
 		fTicks++;
+		strlcpy(s.wanted, fWanted.c_str(), sizeof(s.wanted));
 		if (fShared == NULL)
 			return;
 
+		strlcpy(s.wanted, fWanted.c_str(), sizeof(s.wanted));
 		s.game = true;
 		strlcpy(s.name, fShared->name, sizeof(s.name));
 		s.width = fShared->width;
@@ -105,6 +107,65 @@ public:
 			fMemory = _MemoryOf(fPid);
 		s.memory = fMemory;
 		_Limit(s);
+	}
+
+	// The program to measure, by the name it gives (for a Wine game, the .exe); empty: the largest picture.
+	void SetWanted(const char* name)
+	{
+		fWanted = name;
+		if (fShared != NULL)
+			munmap((void*)fShared, sizeof(FrameShared));
+		fShared = NULL;
+		fPid = -1;
+		fSearched = 0;
+	}
+
+	const std::string& Wanted() const
+	{
+		return fWanted;
+	}
+
+	// The programs that showed a frame in the last two seconds, the newest first.
+	void List(std::vector<Program>& programs)
+	{
+		int64_t now = fm_now();
+		DIR* directory = opendir("/dev/shm");
+		if (directory == NULL)
+			return;
+		std::vector<std::pair<int64_t, Program> > found;
+		while (struct dirent* entry = readdir(directory)) {
+			if (strncmp(entry->d_name, FM_SHM_PREFIX, strlen(FM_SHM_PREFIX)) != 0)
+				continue;
+			const FrameShared* shared = _Map(entry->d_name);
+			if (shared == NULL)
+				continue;
+			int64_t newest = _Newest(shared);
+			if (shared->magic == FM_MAGIC && shared->version == FM_VERSION && shared->pid > 0
+					&& kill(shared->pid, 0) == 0 && now - newest < 2000000) {
+				Program program;
+				memset(&program, 0, sizeof(program));
+				strlcpy(program.name, shared->name, sizeof(program.name));
+				program.pid = shared->pid;
+				program.width = shared->width;
+				program.height = shared->height;
+				// frames of the last second
+				uint64_t count = __atomic_load_n(&shared->count, __ATOMIC_ACQUIRE);
+				int frames = 0;
+				for (uint64_t i = count; i > 0 && count - i < FM_RING; i--) {
+					if (now - shared->times[(i - 1) % FM_RING] > 1000000)
+						break;
+					frames++;
+				}
+				program.fps = frames;
+				found.push_back(std::make_pair(newest, program));
+			}
+			munmap((void*)shared, sizeof(FrameShared));
+		}
+		closedir(directory);
+		std::sort(found.begin(), found.end(),
+			[](const std::pair<int64_t, Program>& a, const std::pair<int64_t, Program>& b) { return a.first > b.first; });
+		for (size_t i = 0; i < found.size(); i++)
+			programs.push_back(found[i].second);
 	}
 
 private:
@@ -154,9 +215,11 @@ private:
 				if (shared == NULL)
 					continue;
 				if (shared->magic == FM_MAGIC && shared->version == FM_VERSION && shared->pid > 0
-						&& kill(shared->pid, 0) == 0) {
+						&& kill(shared->pid, 0) == 0
+						&& (fWanted.empty() || strncmp(shared->name, fWanted.c_str(), sizeof(shared->name)) == 0)) {
 					int64_t newest = _Newest(shared);
-					uint64_t size = now - newest < 2000000
+					// (a chosen program counts by its newest frame, whatever its size)
+					uint64_t size = now - newest < 2000000 && fWanted.empty()
 						? (uint64_t)shared->width * shared->height : 0;
 					if (size > bestSize || (size == bestSize && newest > bestTime)) {
 						bestSize = size;
@@ -299,6 +362,7 @@ private:
 	int64_t fLastTime;
 	int64_t fSearched;
 	int fTicks;
+	std::string fWanted;
 	float fGpuLoad, fVramUsed, fVramTotal, fMemory;
 };
 
